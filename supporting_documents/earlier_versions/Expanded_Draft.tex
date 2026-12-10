@@ -1,0 +1,185 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=.83in,top=.78in,bottom=.78in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,booktabs,graphicx,xcolor,hyperref,fancyhdr}
+\definecolor{accent}{HTML}{116779}
+\hypersetup{colorlinks=true,urlcolor=accent,linkcolor=accent}
+\pagestyle{fancy}\fancyhf{}\lhead{UIC \quad CS 580 / Query Processing}\rhead{December 10, 2026}\rfoot{\thepage}
+\setlength{\headheight}{14pt}\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\newcommand{\sect}[1]{\par\vspace{5pt}{\large\bfseries\color{accent} #1}\par}
+\newcommand{\captext}[1]{{\small #1}\par}
+\newcommand{\eps}{\varepsilon}
+
+\begin{document}
+{\small\bfseries\color{accent} FINAL PROJECT \quad / \quad OPTION (iii)}\par
+{\LARGE\bfseries Approximating single-source personalized PageRank with absolute error guarantees}\par
+{\large Implementation and experimental evaluation of Wei, Wen and Yang (ICDT 2024)}\par
+Dhruv Mehta \quad Harsh Jain \quad Yash Yeole\\
+University of Illinois Chicago \hfill December 10, 2026
+
+\sect{Results at a glance}
+\begin{itemize}\setlength\itemsep{1pt}
+\item \textbf{Correctness held in every run.} Across 360 queries on the four proposed real graphs, no query exceeded the requested absolute error. The largest error was $0.645\eps$, and Phase I never dropped a node with $\pi(s,t)>\eps$.
+\item \textbf{One Phase III trial behaves as the paper's lemmas predict.} The largest variance was 22.2\% of the $\eps^2/3$ ceiling, and the largest bias was $0.0094\eps$.
+\item \textbf{Adaptive thresholds pay off.} Per-target thresholds saved work in 118 of 120 paired queries, with a median saving of about $2\times$.
+\item \textbf{Cost grows a little faster than $1/\eps$.} The fitted slopes are 1.00--1.36. The cause is the Phase III residue look-ups, which the paper's push-versus-walk balance does not count. They grow with slope 1.09--1.71 and take 54--72\% of all operations at $\eps=10^{-4}$ on three of the four graphs.
+\item \textbf{The simple baselines remain hard to beat at these sizes.} Forward Push used the fewest operations on every graph at $\eps=10^{-4}$. Algorithm~2 was competitive with it only on YouTube, the graph with the largest hub, where it was within $1.2\times$ for $\eps\ge10^{-3}$.
+\end{itemize}
+
+\sect{Query and implementation}
+For a row-stochastic transition matrix $P$ and source $s$, the answer vector satisfies $\pi_s=\alpha e_s+(1-\alpha)P^\top\pi_s$. An $\alpha$-discounted walk stops at its current vertex with probability $\alpha$ before each step, and its endpoint has distribution $\pi_s$. With $\alpha=0.2$, a walk traverses four edges on average. A query succeeds when $\max_t|\widehat\pi(s,t)-\pi(s,t)|\leq\eps$. The paper proves this holds with probability at least $1-1/n$, with expected cost $\tilde O(\sqrt m/\eps)$ on directed graphs and $\tilde O(\sqrt{d_{\max}}/\eps)$ on undirected graphs [1]. For comparison, Monte Carlo costs $\tilde O(1/\eps^2)$, and Forward Push costs $O(m/\eps)$ or $O(d_{\max}/\eps)$.
+\begin{enumerate}
+\item \textbf{Select candidates.} Draw $\lceil12\ln(2n^3)/\eps\rceil$ independent walks from $s$. Keep each $t$ whose endpoint frequency $p'_t$ exceeds $\eps/2$; every other node gets the estimate zero.
+\item \textbf{Balance pushes and walks.} Start with $n_r=\lceil n/\eps\rceil$, $n_t=\lceil18\ln(2n^2)\rceil$, and $h_t=\eps^2n_r/(6p'_t)$. Try backward pushes at half the current thresholds. A trial round is abandoned once the incoming edges it visits exceed the expected traversal cost of $n_t n_r/2$ walks. If a round finishes within that budget, halve all thresholds and take the floor of the halved walk count. Recompute the final push at the last accepted thresholds, and keep at least one walk.
+\item \textbf{Estimate scores.} In each of $n_t$ trials, draw $n_r$ fresh walks from $s$ and share their endpoint histogram $H$ across all candidates. The answer is the coordinate-wise median of $q_s+\sum_v H(v)r_v/n_r$. The dot product is taken over the smaller of the two nonzero supports. The uniform ablation uses the strictest candidate threshold for every target throughout its own balancing search.
+\end{enumerate}
+\textbf{Why a backward push works.} For target $t$, start with $r_t=1$ and all reserves at zero. Pushing residual $x$ at $v$ adds $\alpha x$ to $q_v$ and sends $(1-\alpha)x/d_{out}(u)$ to each predecessor $u$. The PageRank recurrence preserves $\pi(s,t)=q_s+\sum_v\pi(s,v)r_v$, and a single-source query needs only $q_s$. Replacing $\pi(s,\cdot)$ with independent endpoint frequencies therefore gives an unbiased estimate for each candidate, conditional on the push state (Lemma 6). Its variance is at most $r_{\max}(t)\pi(s,t)/n_r\le\eps^2/3$ (Lemma 7). Chebyshev's inequality and the median over $n_t$ trials then give the joint guarantee (Theorem 8).
+
+\sect{Experimental design and reproducibility}
+\begin{center}
+\begin{tabular}{lrrrl}\toprule
+Processed graph & Vertices & Adjacency entries & Max out-degree & Type\\\midrule
+Facebook Page--Page &22,470&341,646&709&Undirected\\
+DBLP coauthorship &317,080&2,099,732&343&Undirected\\
+YouTube friendship &1,134,890&5,975,248&28,754&Undirected\\
+Stanford hyperlinks &281,903&2,312,669&255&Directed\\\bottomrule
+\end{tabular}
+\end{center}
+The loader maps observed IDs in ascending order, removes input self-loops, collapses duplicates and stores both directions of undirected edges. Each sink receives one self-loop; Stanford has 172 such vertices. Facebook has 170,823 unique undirected edges after preparation. The compressed inputs and their SHA-256 hashes accompany the code [2--4].
+
+Thirty uniformly sampled, distinct sources per graph are reused across $\eps\in\{10^{-2},10^{-3},10^{-4}\}$. Sources are drawn with NumPy seed 580, and each query records its dense source ID and sampling seed. In the ablation, both versions share the Phase I sample and start Phase III from the same seed, while each uses its own chosen $n_r$.
+
+\sect{Baselines and independent validation}
+\textbf{Power iteration.} Sum the first $K=\lceil\ln(\delta)/\ln(1-\alpha)\rceil$ terms of the discounted walk series. The omitted mass is $(1-\alpha)^K\leq\delta$, which bounds the absolute error in every coordinate. We set $\delta=10^{-10}$ for the reference answer and $\delta=\eps$ for the timed baseline; both use sparse matrix--vector products.
+
+\textbf{Forward Push.} Start with unit residual at $s$, keep $\alpha$ of each pushed mass and pass the rest to the out-neighbours. Push $v$ while $r(v)>d_{out}(v)\tau$, with $\tau=\eps/m$ on directed graphs and $\tau=\eps/d_{\max}$ on undirected graphs. The directed rule bounds the total remaining mass by $\eps$. On undirected graphs, reversibility gives a per-target bound of $d(t)\tau$.
+
+\textbf{Monte Carlo.} Draw $\lceil\ln(2n^2)/(2\eps^2)\rceil$ independent walks, which suffices by Hoeffding's inequality and a union bound over targets. We ran it at $10^{-2}$ and $10^{-3}$. At $10^{-4}$ we record only the required walk count; its expected cost is four edge steps per walk.
+
+\textbf{Checks.} A separate test compares power iteration against a direct dense solve on three small graphs: a directed cycle, a graph with duplicate edges, sinks and an isolated node, and an undirected star. It checks every source, both the adaptive and uniform estimates, candidate retention, and Forward Push at two tolerances. A closed-form answer for a star queried from its centre is a further check.
+
+\textbf{Measurement.} Operations count traversed edges, reverse-push probes (including those in abandoned rounds) and nonzero-support probes in Phase III. Power iteration counts every adjacency entry once per multiply. A walk that stops immediately contributes zero edge steps. The counts leave out initialization, hash and queue overhead, random draws and median selection. Elapsed time includes these costs but excludes graph loading and computing the reference answer. Python 3.12, NumPy and SciPy drive the experiments, and compiled C++17 kernels run the walks and pushes. All runs shared one AMD EPYC 9V74 host, so timings are descriptive.
+
+\sect{E1. Did any query exceed its requested error?}
+\begin{center}
+\begin{tabular}{lrrrrrr}\toprule
+Graph & Queries & Failures & Misses & $10^{-2}$ & $10^{-3}$ & $10^{-4}$\\\midrule
+Facebook & 90 & 0 & 0 & 0.586 & 0.569 & 0.645\\
+DBLP & 90 & 0 & 0 & 0.540 & 0.592 & 0.599\\
+YouTube & 90 & 0 & 0 & 0.564 & 0.574 & 0.617\\
+Stanford & 90 & 0 & 0 & 0.550 & 0.582 & 0.582\\
+\bottomrule\end{tabular}
+\end{center}
+\captext{Table 1. The three rightmost columns give the worst observed maximum absolute error divided by the requested tolerance. Each query compares every vertex, including those assigned zero. A candidate miss is a node with reference score above $\eps$ that Phase I excluded.}
+The largest error-to-tolerance ratio, $0.645$, occurred on Facebook at source 6,087 with $\eps=10^{-4}$. Phase I missed no above-tolerance targets in any run, as Lemma 5 predicts. The worst errors cluster at $0.54$--$0.65\eps$ on every graph and at every tolerance. That is what we would expect if most of the error comes from the $\eps/2$ candidate cut-off in Phase I: a node whose Phase I frequency falls just below $\eps/2$ is set to zero, so its error equals its true score. The median trick in Phase III is far from its limit (E2), so the cut-off, not the sampling, sets how close the guarantee comes to failing.
+
+The paper's probability statement concerns repeated randomized queries on a fixed graph and source. A finite set of successful runs across varied sources cannot resolve a failure probability as small as $1/n$. The $10^{-10}$ tail of the reference answer is negligible relative to the measured margins.
+
+\sect{E2. What does a single Phase III trial estimate?}
+With the push state fixed at Facebook source 19,892 and $\eps=0.01$, we drew 2,000 fresh endpoint histograms, which gave 2,000 estimates for each of 45 candidates. The largest sample variance reached 22.2\% of $\eps^2/3$, and the largest absolute mean error was $0.0094\eps$.
+\begin{center}\includegraphics[width=.95\linewidth]{figures/E2_variance.png}\end{center}
+\captext{Figure 1. Each dot is one retained candidate. Left: sample variance relative to the theoretical ceiling. Right: mean signed error in units of $\eps$, with pointwise normal-approximation intervals of $1.96$ standard errors. The intervals are descriptive; no correction is made for testing 45 of them.}
+For disjoint batches of 1, 3, 9, 27 and 81 trials, the share of batches whose median missed at least one candidate by more than $\eps$ was 0.4\%, 0.0\%, 0.0\%, 0.0\% and 0.0\%. Larger batch sizes leave fewer batches (from 2,000 down to 24), which limits what can be said about rare failures. Still, a median of three trials was already error-free here, while the paper uses $n_t=374$ trials on Facebook. Because the variance sits well below its ceiling, the median trick has a large safety margin at these sizes.
+
+\sect{E3. How do query costs change with tolerance?}
+\begin{center}\includegraphics[width=.98\linewidth]{figures/E3_tolerance.png}\end{center}
+\captext{Figure 2. Medians over 30 sources on the full graphs. Operations include Phase I. The Monte Carlo series ends at $10^{-3}$. Times are per query in seconds, and each panel uses a logarithmic vertical scale.}
+\begin{center}
+\begin{tabular}{lrrrll}\toprule
+Graph & M ops at $.01$ & at $.001$ & at $.0001$ & Fewest ops & Fastest\\\midrule
+Facebook & 0.33 & 6.67 & 84.05 & Forward Push & Forward Push\\
+DBLP & 0.36 & 4.83 & 58.93 & Forward Push & Forward Push\\
+YouTube & 0.54 & 9.92 & 282.75 & Forward Push & power iteration\\
+Stanford & 1.45 & 17.16 & 148.42 & Forward Push & Forward Push\\
+\bottomrule\end{tabular}
+\end{center}
+\captext{Table 2. Algorithm 2 medians across sources. The last two columns name the method with the lowest median among those executed at $10^{-4}$.}
+
+\begin{center}
+\begin{tabular}{lccccccc}\toprule
+& \multicolumn{3}{c}{Forward Push ops $\div$ Alg.~2 ops} & \multicolumn{3}{c}{Monte Carlo ops $\div$ Alg.~2 ops} & Power iter.\ $\div$ Alg.~2\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-8}
+Graph & $10^{-2}$ & $10^{-3}$ & $10^{-4}$ & $10^{-2}$ & $10^{-3}$ & $10^{-4}$\,$^*$ & $10^{-4}$\\\midrule
+Facebook & 0.074 & 0.026 & 0.013 & 1.3 & 6.2 & 49 & 0.17\\
+DBLP & 0.025 & 0.011 & 0.006 & 1.4 & 10.8 & 88 & 1.46\\
+YouTube & 1.07 & 0.84 & 0.15 & 1.05 & 5.8 & 20 & 0.87\\
+Stanford & 0.67 & 0.11 & 0.027 & 0.36 & 3.0 & 35 & 0.64\\
+\bottomrule\end{tabular}
+\end{center}
+\captext{Table 3. Median baseline operations divided by median Algorithm 2 operations (all phases). A value below 1 means the baseline did less work. $^*$Monte Carlo at $10^{-4}$ uses its expected cost (required walks $\times$ 4 edge steps), not a run.}
+
+Fitting log median operations against $\log(1/\eps)$ gives slopes of 1.20 (Facebook), 1.10 (DBLP), 1.36 (YouTube) and 1.00 (Stanford). Monte Carlo needs $100\times$ more walks for each tenfold tightening, so Algorithm~2's advantage over it grows from about $1\times$ at $10^{-2}$ to 20--88$\times$ at $10^{-4}$. At $\eps=10^{-2}$ Monte Carlo is no worse, and on Stanford it is $2.8\times$ cheaper, because Phase I alone already costs a constant fraction of a Monte Carlo run. Power iteration needs only logarithmically more full-graph scans as $1/\eps$ grows. By $10^{-4}$ it does less work than Algorithm~2 on three graphs; DBLP, where power iteration needs $1.46\times$ more, is the exception. Forward Push stays concentrated around the source on undirected graphs and does the least work at every tolerance on Facebook and DBLP. The two cases where it loses ground both fit the theory. On YouTube, Forward Push's threshold $\eps/d_{\max}$ is tiny because $d_{\max}=28{,}754$. There Algorithm~2 is level with it ($0.84$--$1.07$ for $\eps\ge10^{-3}$), which is where the paper's $\sqrt{d_{\max}}$ versus $d_{\max}$ improvement should show. On Stanford, the directed cut-off $\eps/m$ makes Forward Push process far more edges at loose tolerances.
+
+\sect{Where Algorithm 2 spends its work}
+\begin{center}
+\begin{tabular}{lrrrrrrr}\toprule
+& \multicolumn{4}{c}{Median operations at $\eps=10^{-4}$} & Look-up & $|C|$ & Slope vs.\ $1/\eps$\\
+\cmidrule(lr){2-5}
+Graph & Phase I & pushes & Ph.\,III walks & look-ups & share & $10^{-2}\to10^{-4}$ & total / look-ups\\\midrule
+Facebook & $1.5\times10^7$ & $8.0\times10^6$ & $5.1\times10^6$ & $5.9\times10^7$ & 68\% & $20\to943$ & 1.20 / 1.39\\
+DBLP & $1.9\times10^7$ & $5.6\times10^6$ & $2.8\times10^6$ & $3.2\times10^7$ & 54\% & $19\to530$ & 1.10 / 1.28\\
+YouTube & $2.0\times10^7$ & $3.4\times10^7$ & $2.2\times10^7$ & $2.1\times10^8$ & 72\% & $11\to795$ & 1.36 / 1.71\\
+Stanford & $1.8\times10^7$ & $5.1\times10^7$ & $2.0\times10^7$ & $4.6\times10^7$ & 32\% & $19\to693$ & 1.00 / 1.09\\
+\bottomrule\end{tabular}
+\end{center}
+\captext{Table 4. Cost breakdown from the per-query counters (pushes include abandoned rounds). ``Look-up share'' is the median share of a query's operations spent on Phase III residue look-ups at $\eps=10^{-4}$. $|C|$ is the median candidate count. The other components have slopes of 1.00 (Phase I), 0.96--1.18 (pushes) and 1.00--1.21 (Phase III walks).}
+
+Table 4 explains why the fitted slopes exceed the paper's exponent of 1. Phase I has slope exactly 1, as it must, and pushes and Phase III walks stay close to 1. The steepest component on every graph is the residue look-ups, and at $\eps=10^{-4}$ they are the largest single cost on Facebook, DBLP and YouTube. Two effects combine:
+\begin{enumerate}\setlength\itemsep{1pt}
+\item \textbf{The candidate set grows as $\eps$ shrinks,} from 10--20 to 530--943 targets. Each candidate leaves its own residue vector, so the total number of stored residues grows faster than the push budget per candidate.
+\item \textbf{The look-ups are outside the balance that sets $n_r$.} Phase II weighs push cost only against walk cost. Phase III, however, repeats its dot products in each of $n_t=374$--$515$ trials. The pushes pay for each stored residue once, but the look-ups can read it up to $n_t$ times. The look-up term is therefore not controlled by the stopping rule, and it is the part of the cost that drives the slope above 1.
+\end{enumerate}
+Stanford is the exception: its look-up slope is 1.09, its total slope is exactly 1.00, and pushes dominate its cost. A stopping rule that also budgeted the expected look-ups, or an estimator that shares look-ups across trials, would remove most of this overhead without touching the error analysis.
+
+\sect{E4. Does graph structure predict work?}
+\begin{center}\includegraphics[width=.98\linewidth]{figures/E4_structure.png}\end{center}
+\captext{Figure 3. Measured Phase II and III operations at two tolerances. Legend slopes are least-squares fits in log--log coordinates. Each point uses one reproducible graph and one source.}
+The directed family samples ordered non-loop edges without replacement at fixed $n=20{,}000$; the reported $m$ includes sink repairs. Regular graphs have 20,000 nodes and are built from random edge-disjoint cyclic matchings between two equal partitions, so they form a structured bipartite family. Star sizes range from 1,000 to 256,000 nodes and use a leaf source; a source at the centre would give a different workload.
+
+Fitted slopes at $10^{-3}$ and $10^{-4}$ were 0.18 and 0.15 for the directed family, 0.25 and 0.20 for the regular family, and 0.84 and 0.79 for the star. The directed and regular slopes stay below the paper's exponent of $0.5$. Their non-monotone shape follows the candidate count. At $\eps=10^{-4}$, for example, the degree-16 regular graph retained 1,915 candidates, the degree-64 graph 3,102 and the degree-256 graph 376. On these two families residue look-ups make up 66--96\% of the Phase II+III work, so the candidate count, through the look-ups, decides the cost.
+
+The star is different: pushes make up 63--90\% of its work. Any backward push from the hub scans all $n-1$ in-neighbours, so as soon as Phase II pushes from the hub at all, its cost grows linearly in $n$. The alternative, avoiding that push, needs enough walks to estimate the hub's score directly, and those walks are multiplied by $n_t$. At these sizes pushing remains the cheaper choice, so the fitted slope is near 0.8. Theorem 12 bounds the expected cost by $\sqrt{d_{\max}}/\eps$ times hidden logarithmic factors. A cost linear in $n$ stays below that bound as long as $n$ is small compared with those factors divided by $\eps^2$. So the steeper star slope does not contradict the theorem. It shows that a slope fitted over a finite range is an unreliable pass/fail test of an asymptotic upper bound. With one graph and one source per parameter, these fits are indicative only.
+
+\sect{E5. Does a target-specific threshold save work?}
+\begin{center}\includegraphics[width=.94\linewidth]{figures/E5_adaptivity.png}\end{center}
+\captext{Figure 4. One point per sampled source at $\eps=10^{-2}$; bars show medians. Left: operations with a uniform threshold divided by adaptive operations. Right: adaptive operations divided by the source-specific scale, without a fitted constant or log factors.}
+At $\eps=10^{-2}$, the median ratio of uniform to adaptive work was 2.19 on Facebook, 1.94 on DBLP, 2.02 on YouTube and 2.14 on Stanford, with a maximum of $6.6\times$. Target-specific thresholds saved operations in 118 of 120 paired queries and tied in the other two. With a uniform threshold, one frequent endpoint forces a strict threshold on every candidate, including far less probable ones. Adaptive thresholds let those other candidates stop pushing earlier.
+
+For an undirected graph, the normalizing scale in Figure 4 is $\sqrt{\sum_t\pi(s,t)d(t)}/\eps$. For a directed graph it is $\sqrt{\sum_t\pi(s,t)b(t)}/\eps$ with $b(t)=\sum_v d_{in}(v)\pi(v,t)$. The code computes $b$ once by propagating the in-degree vector for 110 discounted recurrence updates. These normalizations use the numerical reference answers. At $\eps=10^{-2}$ the measured cost is 335--1,036 times this scale (medians per graph). That is the same order as $n_t=374$--$515$, the logarithmic factor the $\tilde O$ hides. Because of the hidden constants and logarithmic factors, a ratio greater than one does not violate a theorem.
+\begin{center}
+\begin{tabular}{lrrr}\toprule
+Graph & Algorithm 2 & Forward Push & Power iteration\\\midrule
+Facebook & 2.464 & 0.011 & 0.016\\
+DBLP & 1.643 & 0.007 & 0.215\\
+YouTube & 17.795 & 1.203 & 1.053\\
+Stanford & 7.633 & 0.083 & 0.246\\
+\bottomrule\end{tabular}
+\end{center}
+\captext{Table 5. Median elapsed seconds per query at $\eps=10^{-4}$ across 30 sources on each graph. Each timing includes producing the estimate.}
+
+\sect{What worked, what did not, and what we learned}
+\textbf{Confirmed.} The correctness analysis is sound and conservative. No query failed, errors stayed below $0.65\eps$, the variance of one trial stayed below a quarter of its ceiling, and the candidate filter never dropped a large score. Adaptive thresholds are a real improvement over a single threshold. On the random directed and regular families, cost grew more slowly than the paper's $\sqrt{m}$ and $\sqrt{d}$ bounds.
+
+\textbf{Not as hoped.} (1) Algorithm~2 was not the cheapest method on any real graph at $\eps=10^{-4}$. Its constants are large: Phase I takes $12\ln(2n^3)$ walks per unit of $1/\eps$, and Phase III repeats $n_t=374$--$515$ trials. Forward Push's worst-case threshold, meanwhile, is pessimistic on real graphs. This matches the risk named in our proposal. It also matches the lower bound $\Omega(\min(m,1/\eps^2))$ of Jiang et al.\ [5], which shows that no algorithm can beat both Monte Carlo and power iteration on worst-case graphs. (2) The Phase III residue look-ups, which the stopping rule ignores, raise the measured $\eps$-slope to 1.1--1.4 on three graphs. (3) Elapsed time is a worse picture than operation counts. Algorithm~2 is 15--235$\times$ slower than Forward Push in seconds, because its work is spread over many candidates and random memory accesses.
+
+\textbf{Where the algorithm is most promising.} Algorithm~2 came closest to Forward Push on YouTube, the graph with the largest hub, and on directed Stanford at loose tolerances. Those are the cases where Forward Push's $d_{\max}$ or $m$ dependence hurts and the paper's square root helps. We expect the gap to narrow further on larger, more hub-heavy graphs.
+
+\textbf{Improvements that keep the guarantee.} Count expected look-ups in the Phase II budget; choose $n_t$ from the measured variance, since E2 shows a much smaller median was already error-free here; and reuse Phase I walks in Phase III.
+
+\sect{Conclusions and scope}
+We implemented Backward Push and Algorithm~2 of Wei, Wen and Yang, with three baselines and an independent validation suite, and ran all five proposed experiments on the four proposed real graphs and three synthetic families. On these graphs the absolute-error guarantee held in every query, with a wide margin. The $\tilde O(\sqrt{m}/\eps)$ and $\tilde O(\sqrt{d_{\max}}/\eps)$ analysis describes the push--walk balance well. End to end, however, the Phase III look-ups and the published constants made Algorithm~2 more expensive than Forward Push at these sizes, even though its accuracy was well within tolerance. Accuracy and speed answered different questions.
+
+The experiments keep the published sampling constants and include the cost of abandoned threshold rounds. E5 covers all 30 sampled sources per graph at one tolerance. E4 uses selected parameter values with one realization per point. The 2,000-trial variance study conditions on one Facebook source and one Phase I sample. Timings use a Python driver with native C++ kernels in place of the Numba backend named in the proposal. All measurements were generated afresh, and the preliminary prototype numbers in the proposal are not used.
+
+\sect{Data and references}
+{\small
+[1] Z. Wei, J.-R. Wen and M. Yang. \emph{Approximating Single-Source Personalized PageRank with Absolute Error Guarantees}. ICDT 2024, article 9. \url{https://doi.org/10.4230/LIPIcs.ICDT.2024.9}. Algorithm details and full proofs: \url{https://arxiv.org/abs/2401.01019}.
+
+[2] B. Rozemberczki, C. Allen and R. Sarkar. \emph{Multi-scale attributed node embedding}. Journal of Complex Networks, 2021. Facebook Page--Page network: \url{https://snap.stanford.edu/data/facebook-large-page-page-network.html}.
+
+[3] J. Yang and J. Leskovec. \emph{Defining and evaluating network communities based on ground-truth}. ICDM 2012. \url{https://snap.stanford.edu/data/com-DBLP.html} and \url{https://snap.stanford.edu/data/com-Youtube.html}.
+
+[4] J. Leskovec et al. \emph{Community structure in large networks: Natural cluster sizes and the absence of large well-defined clusters}. Internet Mathematics, 2009. \url{https://snap.stanford.edu/data/web-Stanford.html}.
+
+[5] X. Jiang, H. Liu, S. Luo and X. Xiao. \emph{Near-Optimality for Single-Source Personalized PageRank}. arXiv:2507.14462, 2025.}
+\end{document}

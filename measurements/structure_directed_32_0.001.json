@@ -1,0 +1,21 @@
+{
+ "family": "directed",
+ "n": 20000,
+ "parameter": 32,
+ "arcs": 640000,
+ "s": 14063,
+ "eps": 0.001,
+ "metrics": {
+  "phase1_walks": 364844,
+  "phase1_steps": 1458793,
+  "trial_push_edges": 311380,
+  "final_push_edges": 64404,
+  "residue_lookups": 1356928,
+  "phase3_steps": 223910,
+  "walks_per_trial": 152,
+  "candidates": 32,
+  "trials": 370,
+  "ops": 3415415,
+  "seconds": 0.7271380300001056
+ }
+}

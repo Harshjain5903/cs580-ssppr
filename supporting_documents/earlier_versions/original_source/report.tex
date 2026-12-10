@@ -1,0 +1,105 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=.83in,top=.78in,bottom=.78in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,booktabs,graphicx,xcolor,hyperref,fancyhdr}
+\definecolor{accent}{HTML}{116779}
+\hypersetup{colorlinks=true,urlcolor=accent}
+\pagestyle{fancy}\fancyhf{}\lhead{UIC \quad CS 580 / Query Processing}\rhead{December 10, 2026}\rfoot{\thepage}
+\setlength{\headheight}{14pt}\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\newcommand{\sect}[1]{\par\vspace{5pt}{\large\bfseries\color{accent} #1}\par}
+\newcommand{\captext}[1]{{\small #1}\par}
+\input{numbers}
+\begin{document}
+{\small\bfseries\color{accent} FINAL PROJECT \quad / \quad OPTION (iii)}\par
+{\LARGE\bfseries Approximating single-source personalized PageRank with absolute error guarantees}\par
+{\large Implementation and experimental evaluation of Wei, Wen and Yang (ICDT 2024)}\par
+Dhruv Mehta \quad Harsh Jain \quad Yash Yeole\\
+University of Illinois Chicago \hfill December 10, 2026
+\sect{Results at a glance}
+\resultlead
+\sect{Query and implementation}
+For a row-stochastic transition matrix $P$ and source $s$, the answer vector satisfies $\pi_s=\alpha e_s+(1-\alpha)P^\top\pi_s$. An $\alpha$-discounted walk stops at its current vertex with probability $\alpha$ before taking each step. Its endpoint has distribution $\pi_s$. With $\alpha=0.2$, each walk traverses four edges on average. A query succeeds when $\max_t|\widehat\pi(s,t)-\pi(s,t)|\leq\varepsilon$.
+\begin{enumerate}
+\item \textbf{Select candidates.} Draw $\lceil12\ln(2n^3)/\varepsilon\rceil$ independent walks from $s$. Retain $t$ with endpoint frequency $p'_t>\varepsilon/2$. Return zero outside this set.
+\item \textbf{Balance pushes and walks.} Start with $n_r=\lceil n/\varepsilon\rceil$, $n_t=\lceil18\ln(2n^2)\rceil$, and $h_t=\varepsilon^2n_r/(6p'_t)$. Try backward pushes with half-thresholds. Abandon a trial round once visited incoming edges exceed the expected traversal cost of $n_t n_r/2$ walks. On acceptance halve all thresholds and floor the halved walk count. Recompute the final push at the last accepted thresholds. Enforce a one-walk minimum.
+\item \textbf{Estimate scores.} In each of $n_t$ trials, draw $n_r$ fresh walks from $s$, sharing their endpoint histogram $H$ across candidates. Return the coordinate-wise median of $q_s+\sum_v H(v)r_v/n_r$. Compute the dot product on the smaller of the nonzero supports. The uniform ablation uses the strictest candidate threshold for every target throughout its own balancing search.
+\end{enumerate}
+\textbf{Why a backward push works.} For target $t$, initialize $r_t=1$ and all reserves to zero. Pushing residual $x$ at $v$ adds $\alpha x$ to $q_v$ and sends $(1-\alpha)x/d_{out}(u)$ to each predecessor $u$. The PageRank recurrence preserves $\pi(s,t)=q_s+\sum_v\pi(s,v)r_v$. Only $q_s$ is needed for a single-source query. Substituting independent endpoint frequencies therefore gives an unbiased individual candidate estimate conditional on the push state. Truncation and taking medians are separate operations. The paper proves the joint high-probability absolute-error guarantee [1].
+\newpage
+\sect{Experimental design and reproducibility}
+\begin{center}
+\begin{tabular}{lrrrl}\toprule
+Processed graph & Vertices & Adjacency entries & Max out-degree & Type\\\midrule
+Facebook Page--Page &22,470&341,646&709&Undirected\\
+DBLP coauthorship &317,080&2,099,732&343&Undirected\\
+YouTube friendship &1,134,890&5,975,248&28,754&Undirected\\
+Stanford hyperlinks &281,903&2,312,669&255&Directed\\\bottomrule
+\end{tabular}
+\end{center}
+The loader maps observed IDs in ascending order, removes input self-loops, collapses duplicates and stores both directions of undirected edges. Each sink receives one self-loop. Stanford has 172 such vertices. Facebook has 170,823 unique undirected edges after preparation. Compressed inputs and their hashes accompany the code [2--4].
+ 
+Thirty uniformly sampled, distinct sources per graph are reused across $\varepsilon\in\{10^{-2},10^{-3},10^{-4}\}$. Source selection uses NumPy seed 580. Each query records its dense source ID and sampling seed. For the ablation the two versions share the Phase I sample and start Phase III from the same seed. Each version uses its own chosen $n_r$.
+\sect{Baselines and independent validation}
+\textbf{Power iteration.} Sum the first $K=\lceil\ln(\delta)/\ln(1-\alpha)\rceil$ terms of the discounted walk series. The omitted mass is $(1-\alpha)^K\leq\delta$, which bounds the absolute error in every coordinate. Set $\delta=10^{-10}$ for the reference and $\delta=\varepsilon$ for the timed baseline. Both use sparse matrix--vector products.
+ 
+\textbf{Forward Push.} Start with unit residual at $s$, retain $\alpha$ of each pushed mass and distribute the rest to outgoing neighbors. Push $v$ while $r(v)>d_{out}(v)\tau$, using $\tau=\varepsilon/m$ on directed graphs and $\tau=\varepsilon/d_{\max}$ on undirected graphs. The directed rule bounds total remaining mass by $\varepsilon$; on undirected graphs reversibility gives a per-target bound of $d(t)\tau$.
+ 
+\textbf{Monte Carlo.} Draw $\lceil\ln(2n^2)/(2\varepsilon^2)\rceil$ independent walks, using Hoeffding's inequality and a union bound over targets. Measure it at $10^{-2}$ and $10^{-3}$. At $10^{-4}$ record only the required walk count. The timing plots use measured runs.
+ 
+\textbf{Checks.} A separate test compares power iteration against a direct dense solve on a directed cycle, a duplicate-edge graph with sinks and an isolate, and an undirected star. It checks every source, both adaptive and uniform estimates, candidate retention and Forward Push at two tolerances. A closed-form center-source star answer provides an additional check.
+ 
+\textbf{Measurement.} Operations count traversed edges, reverse-push probes (including discarded rounds), and nonzero-support probes in Phase III. Power iteration counts every adjacency entry per multiply. A walk that immediately stops contributes zero edge steps. Counts omit initialization, hash and queue overhead, random draws, and median selection. Elapsed time includes these query costs and excludes graph loading and reference generation. Python 3.12, NumPy and SciPy drive the experiments; compiled C++17 kernels handle walks and pushes. Runs share an AMD EPYC 9V74 host, so timings are descriptive.
+\newpage
+\sect{E1. Did any query exceed its requested error?}
+\begin{center}\input{accuracy_table}\end{center}
+\captext{Table 1. The three rightmost columns show the worst observed maximum absolute error divided by the requested tolerance. Each query compares every vertex, including those assigned zero. A candidate miss is a reference score above $\varepsilon$ excluded in Phase I.}
+\accuracytext
+ 
+The paper's probability statement concerns repeated randomized queries on a fixed graph and source. A finite set of successful runs across heterogeneous sources cannot resolve a failure probability as small as $1/n$. The $10^{-10}$ reference tail is negligible relative to the measured margins.
+\sect{E2. What does a single Phase III trial estimate?}
+\variancetext
+\begin{center}\includegraphics[width=.95\linewidth]{figures/E2_variance.png}\end{center}
+\captext{Figure 1. Each dot represents one retained candidate. Left: sample variance relative to the theoretical ceiling. Right: mean signed error in units of $\varepsilon$ with pointwise normal-approximation intervals of $1.96$ standard errors. Multiple intervals are descriptive.}
+\batchtext
+\newpage
+\sect{E3. How do query costs change with tolerance?}
+\begin{center}\includegraphics[width=.98\linewidth]{figures/E3_tolerance.png}\end{center}
+\captext{Figure 2. Source medians on full graphs. Operations include Phase I. The Monte Carlo series ends at $10^{-3}$. Times are per query in seconds; each panel uses a logarithmic vertical scale.}
+\begin{center}\input{cost_table}\end{center}
+\captext{Table 2. Algorithm 2 medians across sources. The last two columns name the lowest median among the executed methods at $10^{-4}$. A tight tolerance can change which part of a query dominates.}
+\costtext
+ 
+The walk-count baseline increases by roughly $100\times$ per tenfold tightening. PageRank by sparse matrix iteration requires additional full graph scans only logarithmically in $1/\varepsilon$. Forward Push can stay concentrated around a source, while the directed residual cutoff $\varepsilon/m$ can force it to process substantially more edges. Random memory access and hash lookups also make an operation in one method a poor predictor of elapsed time in another.
+\newpage
+\sect{E4. Does graph structure predict work?}
+\begin{center}\includegraphics[width=.98\linewidth]{figures/E4_structure.png}\end{center}
+\captext{Figure 3. Measured Phase II and III operations at two tolerances. Legend slopes are least-squares fits in log--log coordinates. Each point uses one reproducible graph and one source.}
+The directed family samples ordered non-loop edges without replacement at fixed $n=20{,}000$. Reported $m$ includes sink repairs. Regular graphs have 20,000 nodes and are built from random edge-disjoint cyclic matchings between two equal partitions. They sample a structured bipartite family. Star sizes range from 1,000 to 256,000 and use a leaf source. Dense centers would yield a different workload.
+ 
+\structuretext
+ 
+For example, at $\varepsilon=10^{-4}$ the degree-16 regular graph retained 1,915 candidates, the degree-64 graph 3,102 and the degree-256 graph 376. The change in how many scores cross the candidate threshold helps explain the non-monotone costs. One graph per parameter and a short, finite range give limited information about expected asymptotic behavior. Logarithmic factors, discontinuous candidate selection and discrete walk-budget changes are visible at these scales.
+\sect{E5. Does a target-specific threshold save work?}
+\begin{center}\includegraphics[width=.94\linewidth]{figures/E5_adaptivity.png}\end{center}
+\captext{Figure 4. One point per sampled source at $\varepsilon=10^{-2}$. Bars show medians. Left: operations with a uniform threshold divided by adaptive operations. Right: adaptive operations divided by the source-specific scale, without a fitted constant or log factors.}
+\newpage
+\sect{Per-query interpretation}
+\ablationtext
+ 
+For an undirected graph the normalizing scale in Figure 4 is $\sqrt{\sum_t\pi(s,t)d(t)}/\varepsilon$. For a directed graph it is $\sqrt{\sum_t\pi(s,t)b(t)}/\varepsilon$ with $b(t)=\sum_v d_{in}(v)\pi(v,t)$. The code computes $b$ once by propagating the in-degree vector for 110 discounted recurrence updates. These normalizations use numerical PageRank references. Hidden constants and logarithmic factors in the expected complexity mean that a ratio greater than one does not violate a theorem.
+\begin{center}\input{time_table}\end{center}
+\captext{Table 3. Median elapsed seconds per query at $\varepsilon=10^{-4}$ across 30 sources on each graph. Each timing includes production of the estimate.}
+\sect{Conclusions and scope}
+\conclusiontext
+ 
+The experiments retain the published sampling constants and include the cost of unsuccessful threshold trials. They exercise the four proposed real graphs, three synthetic families and all five experimental questions. E5 covers every one of the 30 sampled sources per graph at one tolerance. E4 covers selected parameter values with one realization per point. The 2,000-trial variance study conditions on one Facebook source and one Phase I sample. Timings use a Python driver and native kernels in place of the proposed Numba backend. The final measurements were generated afresh; the preliminary prototype numbers in the proposal are excluded.
+\sect{Data and references}
+{\small
+[1] Z. Wei, J.-R. Wen and M. Yang. \emph{Approximating Single-Source Personalized PageRank with Absolute Error Guarantees}. ICDT 2024, article 9. \url{https://doi.org/10.4230/LIPIcs.ICDT.2024.9}. Algorithm details and full proofs: \url{https://arxiv.org/abs/2401.01019}.
+ 
+[2] B. Rozemberczki, C. Allen and R. Sarkar. \emph{Multi-scale attributed node embedding}. Journal of Complex Networks, 2021. Facebook Page--Page network: \url{https://snap.stanford.edu/data/facebook-large-page-page-network.html}.
+ 
+[3] J. Yang and J. Leskovec. \emph{Defining and evaluating network communities based on ground-truth}. ICDM 2012. \url{https://snap.stanford.edu/data/com-DBLP.html} and \url{https://snap.stanford.edu/data/com-Youtube.html}.
+ 
+[4] J. Leskovec et al. \emph{Community structure in large networks: Natural cluster sizes and the absence of large well-defined clusters}. Internet Mathematics, 2009. \url{https://snap.stanford.edu/data/web-Stanford.html}.}
+\end{document}

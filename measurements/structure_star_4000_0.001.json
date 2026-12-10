@@ -1,0 +1,21 @@
+{
+ "family": "star",
+ "n": 4000,
+ "parameter": 4000,
+ "arcs": 7998,
+ "s": 310,
+ "eps": 0.001,
+ "metrics": {
+  "phase1_walks": 306904,
+  "phase1_steps": 1223535,
+  "trial_push_edges": 1383962,
+  "final_push_edges": 167959,
+  "residue_lookups": 624,
+  "phase3_steps": 304993,
+  "walks_per_trial": 244,
+  "candidates": 2,
+  "trials": 312,
+  "ops": 3081073,
+  "seconds": 0.20872125000005326
+ }
+}

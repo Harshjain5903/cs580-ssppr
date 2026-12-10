@@ -1,0 +1,21 @@
+{
+ "family": "regular",
+ "n": 20000,
+ "parameter": 16,
+ "arcs": 320000,
+ "s": 1548,
+ "eps": 0.0001,
+ "metrics": {
+  "phase1_walks": 3648434,
+  "phase1_steps": 14578418,
+  "trial_push_edges": 4347189,
+  "final_push_edges": 2023088,
+  "residue_lookups": 183497666,
+  "phase3_steps": 2255500,
+  "walks_per_trial": 1525,
+  "candidates": 1915,
+  "trials": 370,
+  "ops": 206701861,
+  "seconds": 19.38517677499999
+ }
+}

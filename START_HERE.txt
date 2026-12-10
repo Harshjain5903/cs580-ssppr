@@ -1,0 +1,8 @@
+CS 580 | Complete project
+Open CS580_SSPPR_Reviewed.pdf for the final 14-page report.
+CS580_SSPPR_Reviewed.tex is its standalone editable LaTeX source.
+README.md explains how to build the code and reproduce the primary results.
+data/, figures/, and measurements/ contain the four-graph study inputs and outputs.
+supporting_documents/ contains the submitted proposal and the three-graph report.
+supporting_documents/earlier_versions/ contains earlier reports and source drafts.
+supplement/Three_graph_study.zip contains the separate Numba implementation, datasets, logs and results.

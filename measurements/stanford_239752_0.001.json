@@ -1,0 +1,42 @@
+{
+ "graph": "stanford",
+ "n": 281903,
+ "arcs": 2312669,
+ "dmax": 255,
+ "s": 239752,
+ "source_index": 9,
+ "eps": 0.001,
+ "seed": 120906,
+ "adaptive": {
+  "phase1_walks": 460094,
+  "phase1_steps": 1835416,
+  "trial_push_edges": 64439,
+  "final_push_edges": 11585,
+  "residue_lookups": 42256,
+  "phase3_steps": 15414,
+  "walks_per_trial": 8,
+  "candidates": 19,
+  "trials": 465,
+  "ops": 1969110,
+  "seconds": 0.034586377000096036,
+  "max_error": 0.00032552060815957195,
+  "missed": 0
+ },
+ "bound_scale": 1418.8998955114298,
+ "power": {
+  "ops": 69380070,
+  "seconds": 0.1786979659998451,
+  "max_error": 7.377582225367996e-05
+ },
+ "forward": {
+  "ops": 5000,
+  "seconds": 0.00020798499986085517,
+  "max_error": 9.259420956730892e-09
+ },
+ "mc_walk_count": 12895892,
+ "mc": {
+  "ops": 51586854,
+  "seconds": 1.0106289209998067,
+  "max_error": 0.0001734524410146876
+ }
+}

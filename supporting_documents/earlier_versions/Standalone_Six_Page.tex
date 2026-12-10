@@ -1,0 +1,288 @@
+% Compile this standalone source with pdfLaTeX. Figure coordinates come from the four-graph benchmark.
+\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=.83in,top=.78in,bottom=.78in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,booktabs,graphicx,xcolor,hyperref,fancyhdr}
+\definecolor{accent}{HTML}{116779}
+\hypersetup{colorlinks=true,urlcolor=accent}
+\pagestyle{fancy}\fancyhf{}\lhead{UIC \quad CS 580 / Query Processing}\rhead{December 10, 2026}\rfoot{\thepage}
+\setlength{\headheight}{14pt}\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\newcommand{\sect}[1]{\par\vspace{5pt}{\large\bfseries\color{accent} #1}\par}
+\newcommand{\captext}[1]{{\small #1}\par}
+\newcommand{\resultlead}{Across 360 real-graph queries, 0 exceeded the requested absolute error. The largest error was 0.645 times its tolerance. Using one threshold for every target roughly doubled median operations on each graph. At the tightest tolerance, the simpler baselines remained competitive despite Algorithm 2's stronger worst-case scaling.}
+\newcommand{\accuracytext}{The largest error-to-tolerance ratio occurred on Facebook at source 6,087 with $\varepsilon=0.0001$. Phase I missed 0 above-tolerance targets across all runs.}
+\newcommand{\variancetext}{With the push state fixed at Facebook source 19,892 and $\varepsilon=0.01$, 2,000 fresh endpoint histograms yielded estimates for 45 candidates. The largest sample variance reached 22.2\% of $\varepsilon^2/3$. The largest absolute sample mean error was 0.0094$\varepsilon$.}
+\newcommand{\batchtext}{For disjoint batches of 1, 3, 9, 27 and 81 trials, the proportions whose median missed at least one candidate by more than $\varepsilon$ were 0.4\%, 0.0\%, 0.0\%, 0.0\%, 0.0\%, respectively. Group sizes use successively fewer batches (2,000 down to 24), limiting inference about rare failures.}
+\newcommand{\costtext}{Fitting log median operations against $\log(1/\varepsilon)$ gives slopes of 1.20 (Facebook), 1.10 (DBLP), 1.36 (YouTube), 1.00 (Stanford). These fits summarize three observed tolerances. The expected upper bound in [1] allows hidden factors. At $\varepsilon=.01$, Phase I used a median 43.5\% of counted operations across all real queries.}
+\newcommand{\structuretext}{Fitted slopes at $10^{-3}$ and $10^{-4}$, respectively, were directed (0.18, 0.15), regular (0.25, 0.20), star (0.84, 0.79). The source-specific square-root upper bounds are expectations, with polylogarithmic factors suppressed. The steeper star fits show why a finite-range slope is an unreliable pass/fail test of an upper bound.}
+\newcommand{\ablationtext}{At $\varepsilon=10^{-2}$, the median ratios of uniform to adaptive work were 2.19 on Facebook, 1.94 on DBLP, 2.02 on YouTube, 2.14 on Stanford. Target-specific thresholds saved operations in 118 of 120 paired queries. A frequent endpoint forces a strict uniform threshold even for much less probable candidates. Adaptive thresholds let those other candidates stop earlier.}
+\newcommand{\conclusiontext}{For these sampled queries, the candidate filter kept every above-tolerance target and the median estimator met the requested error. Adaptive thresholds typically reduced work relative to the uniform version. At the tightest tolerance, Forward Push used the fewest median operations on all four graphs. Power iteration had the lowest median elapsed time on YouTube.}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18,every axis/.append style={font=\footnotesize,axis lines=left,grid=major,grid style={gray!18},legend style={font=\scriptsize,draw=none,fill=white},mark size=1.2pt}}
+\begin{document}
+{\small\bfseries\color{accent} FINAL PROJECT \quad / \quad OPTION (iii)}\par
+{\LARGE\bfseries Approximating single-source personalized PageRank with absolute error guarantees}\par
+{\large Implementation and experimental evaluation of Wei, Wen and Yang (ICDT 2024)}\par
+Dhruv Mehta \quad Harsh Jain \quad Yash Yeole\\
+University of Illinois Chicago \hfill December 10, 2026
+\sect{Abstract}
+\resultlead
+\sect{Query and implementation}
+For a row-stochastic transition matrix $P$ and source $s$, the answer vector satisfies $\pi_s=\alpha e_s+(1-\alpha)P^\top\pi_s$. An $\alpha$-discounted walk stops at its current vertex with probability $\alpha$ before taking each step. Its endpoint has distribution $\pi_s$. With $\alpha=0.2$, each walk traverses four edges on average. A query succeeds when $\max_t|\widehat\pi(s,t)-\pi(s,t)|\leq\varepsilon$.
+\begin{enumerate}
+\item \textbf{Select candidates.} Draw $\lceil12\ln(2n^3)/\varepsilon\rceil$ independent walks from $s$. Retain $t$ with endpoint frequency $p'_t>\varepsilon/2$. Return zero outside this set.
+\item \textbf{Balance pushes and walks.} Start with $n_r=\lceil n/\varepsilon\rceil$, $n_t=\lceil18\ln(2n^2)\rceil$, and $h_t=\varepsilon^2n_r/(6p'_t)$. Try backward pushes with half-thresholds. Abandon a trial round once visited incoming edges exceed the expected traversal cost of $n_t n_r/2$ walks. On acceptance halve all thresholds and floor the halved walk count. Recompute the final push at the last accepted thresholds. Enforce a one-walk minimum.
+\item \textbf{Estimate scores.} In each of $n_t$ trials, draw $n_r$ fresh walks from $s$, sharing their endpoint histogram $H$ across candidates. Return the coordinate-wise median of $q_s+\sum_v H(v)r_v/n_r$. Compute the dot product on the smaller of the nonzero supports. The uniform ablation uses the strictest candidate threshold for every target throughout its own balancing search.
+\end{enumerate}
+\textbf{Why a backward push works.} For target $t$, initialize $r_t=1$ and all reserves to zero. Pushing residual $x$ at $v$ adds $\alpha x$ to $q_v$ and sends $(1-\alpha)x/d_{out}(u)$ to each predecessor $u$. The PageRank recurrence preserves $\pi(s,t)=q_s+\sum_v\pi(s,v)r_v$. Only $q_s$ is needed for a single-source query. Substituting independent endpoint frequencies therefore gives an unbiased individual candidate estimate conditional on the push state. Truncation and taking medians are separate operations. The paper proves the joint high-probability absolute-error guarantee [1].
+\newpage
+\sect{Experimental design and reproducibility}
+\begin{center}
+\begin{tabular}{lrrrl}\toprule
+Processed graph & Vertices & Adjacency entries & Max out-degree & Type\\\midrule
+Facebook Page--Page &22,470&341,646&709&Undirected\\
+DBLP coauthorship &317,080&2,099,732&343&Undirected\\
+YouTube friendship &1,134,890&5,975,248&28,754&Undirected\\
+Stanford hyperlinks &281,903&2,312,669&255&Directed\\\bottomrule
+\end{tabular}
+\end{center}
+The loader maps observed IDs in ascending order, removes input self-loops, collapses duplicates and stores both directions of undirected edges. Each sink receives one self-loop. Stanford has 172 such vertices. Facebook has 170,823 unique undirected edges after preparation. Compressed inputs and their hashes accompany the code [2--4].
+ 
+Thirty uniformly sampled, distinct sources per graph are reused across $\varepsilon\in\{10^{-2},10^{-3},10^{-4}\}$. Source selection uses NumPy seed 580. Each query records its dense source ID and sampling seed. For the ablation the two versions share the Phase I sample and start Phase III from the same seed. Each version uses its own chosen $n_r$.
+\sect{Baselines and independent validation}
+\textbf{Power iteration.} Sum the first $K=\lceil\ln(\delta)/\ln(1-\alpha)\rceil$ terms of the discounted walk series. The omitted mass is $(1-\alpha)^K\leq\delta$, which bounds the absolute error in every coordinate. Set $\delta=10^{-10}$ for the reference and $\delta=\varepsilon$ for the timed baseline. Both use sparse matrix--vector products.
+ 
+\textbf{Forward Push.} Start with unit residual at $s$, retain $\alpha$ of each pushed mass and distribute the rest to outgoing neighbors. Push $v$ while $r(v)>d_{out}(v)\tau$, using $\tau=\varepsilon/m$ on directed graphs and $\tau=\varepsilon/d_{\max}$ on undirected graphs. The directed rule bounds total remaining mass by $\varepsilon$; on undirected graphs reversibility gives a per-target bound of $d(t)\tau$.
+ 
+\textbf{Monte Carlo.} Draw $\lceil\ln(2n^2)/(2\varepsilon^2)\rceil$ independent walks, using Hoeffding's inequality and a union bound over targets. Measure it at $10^{-2}$ and $10^{-3}$. At $10^{-4}$ record only the required walk count. The timing plots use measured runs.
+ 
+\textbf{Checks.} A separate test compares power iteration against a direct dense solve on a directed cycle, a duplicate-edge graph with sinks and an isolate, and an undirected star. It checks every source, both adaptive and uniform estimates, candidate retention and Forward Push at two tolerances. A closed-form center-source star answer provides an additional check.
+ 
+\textbf{Measurement.} Operations count traversed edges, reverse-push probes (including discarded rounds), and nonzero-support probes in Phase III. Power iteration counts every adjacency entry per multiply. A walk that immediately stops contributes zero edge steps. Counts omit initialization, hash and queue overhead, random draws, and median selection. Elapsed time includes these query costs and excludes graph loading and reference generation. Python 3.12, NumPy and SciPy drive the experiments; compiled C++17 kernels handle walks and pushes. Runs share an AMD EPYC 9V74 host, so timings are descriptive.
+\newpage
+\sect{E1. Did any query exceed its requested error?}
+\begin{center}\begin{tabular}{lrrrrrr}\toprule
+Graph & Queries & Failures & Misses & $10^{-2}$ & $10^{-3}$ & $10^{-4}$\\\midrule
+Facebook & 90 & 0 & 0 & 0.586 & 0.569 & 0.645\\
+DBLP & 90 & 0 & 0 & 0.540 & 0.592 & 0.599\\
+YouTube & 90 & 0 & 0 & 0.564 & 0.574 & 0.617\\
+Stanford & 90 & 0 & 0 & 0.550 & 0.582 & 0.582\\
+\bottomrule\end{tabular}\end{center}
+\captext{Table 1. The three rightmost columns show the worst observed maximum absolute error divided by the requested tolerance. Each query compares every vertex, including those assigned zero. A candidate miss is a reference score above $\varepsilon$ excluded in Phase I.}
+\accuracytext
+ 
+The paper's probability statement concerns repeated randomized queries on a fixed graph and source. A finite set of successful runs across heterogeneous sources cannot resolve a failure probability as small as $1/n$. The $10^{-10}$ reference tail is negligible relative to the measured margins.
+\sect{E2. What does a single Phase III trial estimate?}
+\variancetext
+\begin{center}\resizebox{.98\linewidth}{!}{\begin{tikzpicture}\begin{axis}[width=8cm,height=5cm,xmode=log,xlabel={Reference PPR},ylabel={Variance / $(\varepsilon^2/3)$}]
+\addplot+[only marks,accent] coordinates {
+(0.014015352,0.14701235) (0.02259154,0.029905843) (0.020021308,0.060214467) (0.022687807,0.025831059) (0.0058325517,0.14954203) (0.018231521,0.064300134) (0.0088625327,0.19954762) (0.008413046,0.17691779) (0.016199493,0.070175908) (0.0089786886,0.16287335) (0.012538573,0.094915332) (0.0058411613,0.12883673) (0.020706116,0.083578448) (0.0074588787,0.12144737) (0.0064533461,0.13551192) (0.017684268,0.059081797) (0.022948686,0.026734533) (0.011959408,0.19219046) (0.020880278,0.070883446) (0.0051937677,0.073527065) (0.0059282598,0.087940987) (0.021470118,0.02930927) (0.008765367,0.19634082) (0.016029599,0.056169091) (0.0063150063,0.20998645) (0.0054496092,0.13929148) (0.0092536226,0.14579283) (0.0099097935,0.18967471) (0.0095771142,0.19390321) (0.018077355,0.052230312) (0.020862959,0.08996277) (0.024200304,0.034041248) (0.0071530016,0.1440377) (0.0087964843,0.17418033) (0.014337749,0.22174035) (0.22700321,0.00056377837) (0.0049845976,0.14090341) (0.019387812,0.083257348) (0.022257206,0.023874209) (0.014510607,0.074687853) (0.0067178707,0.14082084) (0.0065223477,0.13661614) (0.016396821,0.070888405) (0.0053026065,0.10125017) (0.017122404,0.06467797)
+};
+\end{axis}\end{tikzpicture}\quad \begin{tikzpicture}\begin{axis}[width=8cm,height=5cm,xmode=log,xlabel={Reference PPR},ylabel={Mean error / $\varepsilon$}]
+\addplot+[only marks,accent,error bars/.cd,y dir=both,y explicit] coordinates {
+(0.014015352,-0.0024756508) +- (0,0.0097019126) (0.02259154,-0.0027150972) +- (0,0.0043758102) (0.020021308,-0.001721523) +- (0,0.0062091317) (0.022687807,-0.0029111084) +- (0,0.0040667882) (0.0058325517,0.0093557603) +- (0,0.0097850283) (0.018231521,-0.0012318529) +- (0,0.0064163254) (0.0088625327,-0.0013876561) +- (0,0.01130326) (0.008413046,-0.00015042919) +- (0,0.010643052) (0.016199493,-0.0022302193) +- (0,0.006703081) (0.0089786886,0.0015911437) +- (0,0.010211874) (0.012538573,-0.00044160631) +- (0,0.0077955836) (0.0058411613,0.0033799698) +- (0,0.0090823931) (0.020706116,-0.0037144242) +- (0,0.0073152235) (0.0074588787,-0.0011937414) +- (0,0.0088180895) (0.0064533461,0.0038553321) +- (0,0.0093147068) (0.017684268,-0.0035704507) +- (0,0.0061504557) (0.022948686,-0.002833982) +- (0,0.0041372974) (0.011959408,0.00058025741) +- (0,0.011092932) (0.020880278,-0.0018245782) +- (0,0.0067367876) (0.0051937677,-0.0032980882) +- (0,0.0068612629) (0.0059282598,0.0035935033) +- (0,0.0075037113) (0.021470118,-0.0044381044) +- (0,0.0043319451) (0.008765367,-0.005642131) +- (0,0.011212069) (0.016029599,-0.0014214819) +- (0,0.0059969322) (0.0063150063,0.00021186819) +- (0,0.011595142) (0.0054496092,-0.0026276888) +- (0,0.0094437118) (0.0092536226,0.0047619242) +- (0,0.0096615884) (0.0099097935,-0.00087906012) +- (0,0.01102009) (0.0095771142,0.0011347118) +- (0,0.011142251) (0.018077355,-0.0018360504) +- (0,0.0057828477) (0.020862959,-0.0029773914) +- (0,0.0075894771) (0.024200304,-0.001075614) +- (0,0.0046685625) (0.0071530016,-9.6845522e-05) +- (0,0.0096032567) (0.0087964843,-0.000926542) +- (0,0.010560391) (0.014337749,0.0010070379) +- (0,0.01191524) (0.22700321,0.00032208528) +- (0,0.00060080654) (0.0049845976,0.0077513094) +- (0,0.0094981977) (0.019387812,-0.0026079133) +- (0,0.0073011578) (0.022257206,-0.0024962557) +- (0,0.0039097136) (0.014510607,0.0025268981) +- (0,0.0069152109) (0.0067178707,-0.0002634107) +- (0,0.0094954141) (0.0065223477,-0.0058692463) +- (0,0.0093525803) (0.016396821,0.00024886182) +- (0,0.0067370233) (0.0053026065,-0.0039917816) +- (0,0.0080515284) (0.017122404,-0.0039890107) +- (0,0.0064351494)};\end{axis}\end{tikzpicture}}\end{center}
+\captext{Figure 1. Each dot represents one retained candidate. Left: sample variance relative to the theoretical ceiling. Right: mean signed error in units of $\varepsilon$ with pointwise normal-approximation intervals of $1.96$ standard errors. Multiple intervals are descriptive.}
+\batchtext
+\newpage
+\sect{E3. How do query costs change with tolerance?}
+\begin{center}{\small\textcolor{accent}{Algorithm 2}\quad\textcolor{orange!85!black}{Forward Push}\quad\textcolor{violet}{Power iteration}\quad Monte Carlo}\par \resizebox{.98\linewidth}{!}{\begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.2cm,xmode=log,ymode=log,xtick={100,1000,10000},xlabel={$1/\varepsilon$},title={DBLP},ylabel={Median operations}]
+\addplot+[mark=*,accent,thick] coordinates {
+(100,364932) (1000,4825888) (10000,58933360)
+};
+\addplot+[mark=*,orange!85!black,thick] coordinates {
+(100,8971) (1000,54306) (10000,355545)
+};
+\addplot+[mark=*,violet,thick] coordinates {
+(100,41994640) (1000,62991960) (10000,86089012)
+};
+\addplot+[mark=*,black,thick] coordinates {
+(100,520844.5) (1000,52057719)
+};
+\end{axis}\end{tikzpicture}\quad \begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.2cm,xmode=log,ymode=log,xtick={100,1000,10000},xlabel={$1/\varepsilon$},title={YouTube}]
+\addplot+[mark=*,accent,thick] coordinates {
+(100,542847.5) (1000,9921955.5) (10000,2.8274527e+08)
+};
+\addplot+[mark=*,orange!85!black,thick] coordinates {
+(100,579211) (1000,8319627) (10000,43653214)
+};
+\addplot+[mark=*,violet,thick] coordinates {
+(100,1.1950496e+08) (1000,1.7925744e+08) (10000,2.4498517e+08)
+};
+\addplot+[mark=*,black,thick] coordinates {
+(100,571621) (1000,57158076)
+};
+\end{axis}\end{tikzpicture}\quad \begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.2cm,xmode=log,ymode=log,xtick={100,1000,10000},xlabel={$1/\varepsilon$},title={Stanford}]
+\addplot+[mark=*,accent,thick] coordinates {
+(100,1454174.5) (1000,17155194) (10000,1.4842122e+08)
+};
+\addplot+[mark=*,orange!85!black,thick] coordinates {
+(100,969110.5) (1000,1939189.5) (10000,4025082.5)
+};
+\addplot+[mark=*,violet,thick] coordinates {
+(100,46253380) (1000,69380070) (10000,94819429)
+};
+\addplot+[mark=*,black,thick] coordinates {
+(100,516170.5) (1000,51587141)
+};
+\end{axis}\end{tikzpicture}}\par \resizebox{.98\linewidth}{!}{\begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.2cm,xmode=log,ymode=log,xtick={100,1000,10000},xlabel={$1/\varepsilon$},title={DBLP},ylabel={Median seconds}]
+\addplot+[mark=*,accent,thick] coordinates {
+(100,0.014951268) (1000,0.13456721) (10000,1.6427064)
+};
+\addplot+[mark=*,orange!85!black,thick] coordinates {
+(100,0.000419099) (1000,0.0011669555) (10000,0.0072783505)
+};
+\addplot+[mark=*,violet,thick] coordinates {
+(100,0.10782069) (1000,0.16752738) (10000,0.21464852)
+};
+\addplot+[mark=*,black,thick] coordinates {
+(100,0.015858286) (1000,1.6295612)
+};
+\end{axis}\end{tikzpicture}\quad \begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.2cm,xmode=log,ymode=log,xtick={100,1000,10000},xlabel={$1/\varepsilon$},title={YouTube}]
+\addplot+[mark=*,accent,thick] coordinates {
+(100,0.045505619) (1000,0.76659975) (10000,17.794951)
+};
+\addplot+[mark=*,orange!85!black,thick] coordinates {
+(100,0.012695708) (1000,0.24310511) (10000,1.2032228)
+};
+\addplot+[mark=*,violet,thick] coordinates {
+(100,0.52915365) (1000,0.76558252) (10000,1.0532601)
+};
+\addplot+[mark=*,black,thick] coordinates {
+(100,0.048127037) (1000,4.2876481)
+};
+\end{axis}\end{tikzpicture}\quad \begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.2cm,xmode=log,ymode=log,xtick={100,1000,10000},xlabel={$1/\varepsilon$},title={Stanford}]
+\addplot+[mark=*,accent,thick] coordinates {
+(100,0.06517542) (1000,0.57587283) (10000,7.6326141)
+};
+\addplot+[mark=*,orange!85!black,thick] coordinates {
+(100,0.022811317) (1000,0.04552525) (10000,0.08332349)
+};
+\addplot+[mark=*,violet,thick] coordinates {
+(100,0.1212404) (1000,0.17638862) (10000,0.24581737)
+};
+\addplot+[mark=*,black,thick] coordinates {
+(100,0.011531286) (1000,1.2128213)
+};
+\end{axis}\end{tikzpicture}}\end{center}
+\captext{Figure 2. Source medians on full graphs. Operations include Phase I. The Monte Carlo series ends at $10^{-3}$. Times are per query in seconds; each panel uses a logarithmic vertical scale.}
+\begin{center}\begin{tabular}{lrrrll}\toprule
+Graph & M ops at $.01$ & at $.001$ & at $.0001$ & Fewest ops & Fastest\\\midrule
+Facebook & 0.33 & 6.67 & 84.05 & Forward Push & Forward Push\\
+DBLP & 0.36 & 4.83 & 58.93 & Forward Push & Forward Push\\
+YouTube & 0.54 & 9.92 & 282.75 & Forward Push & power iteration\\
+Stanford & 1.45 & 17.16 & 148.42 & Forward Push & Forward Push\\
+\bottomrule\end{tabular}\end{center}
+\captext{Table 2. Algorithm 2 medians across sources. The last two columns name the lowest median among the executed methods at $10^{-4}$. A tight tolerance can change which part of a query dominates.}
+\costtext
+ 
+The walk-count baseline increases by roughly $100\times$ per tenfold tightening. PageRank by sparse matrix iteration requires additional full graph scans only logarithmically in $1/\varepsilon$. Forward Push can stay concentrated around a source, while the directed residual cutoff $\varepsilon/m$ can force it to process substantially more edges. Random memory access and hash lookups also make an operation in one method a poor predictor of elapsed time in another.
+\newpage
+\sect{E4. Does graph structure predict work?}
+\begin{center}{\small\textcolor{accent}{$\varepsilon=10^{-3}$}\qquad\textcolor{orange!85!black}{$\varepsilon=10^{-4}$}}\par \resizebox{.98\linewidth}{!}{\begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.8cm,xmode=log,ymode=log,xlabel={Directed edges},ylabel={Phase II + III operations}]
+\addplot+[accent,mark=*,thick] coordinates {
+(42774,2920371) (160003,1973505) (640000,1956622) (2560000,6617763)
+};
+\addplot+[orange!85!black,mark=*,thick] coordinates {
+(42774,25476583) (160003,1.000767e+08) (640000,92621959) (2560000,51766132)
+};
+\end{axis}\end{tikzpicture}\quad \begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.8cm,xmode=log,ymode=log,xlabel={Regular degree}]
+\addplot+[accent,mark=*,thick] coordinates {
+(4,2383217) (16,10892906) (64,2411494) (256,12687958)
+};
+\addplot+[orange!85!black,mark=*,thick] coordinates {
+(4,19303194) (16,1.9212344e+08) (64,1.3253443e+08) (256,55121886)
+};
+\end{axis}\end{tikzpicture}\quad \begin{tikzpicture}\begin{axis}[width=5.6cm,height=4.8cm,xmode=log,ymode=log,xlabel={Star maximum degree}]
+\addplot+[accent,mark=*,thick] coordinates {
+(999,590740) (3999,1857538) (15999,5997986) (63999,19429949) (255999,62561731)
+};
+\addplot+[orange!85!black,mark=*,thick] coordinates {
+(999,1564185) (3999,4998550) (15999,12237862) (63999,39354286) (255999,1.3298322e+08)
+};
+\end{axis}\end{tikzpicture}}\end{center}
+\captext{Figure 3. Measured Phase II and III operations at two tolerances. The slopes below are least-squares fits in log--log coordinates. Each point uses one reproducible graph and one source.}
+The directed family samples ordered non-loop edges without replacement at fixed $n=20{,}000$. Reported $m$ includes sink repairs. Regular graphs have 20,000 nodes and are built from random edge-disjoint cyclic matchings between two equal partitions. They sample a structured bipartite family. Star sizes range from 1,000 to 256,000 and use a leaf source. Dense centers would yield a different workload.
+ 
+\structuretext
+ 
+For example, at $\varepsilon=10^{-4}$ the degree-16 regular graph retained 1,915 candidates, the degree-64 graph 3,102 and the degree-256 graph 376. The change in how many scores cross the candidate threshold helps explain the non-monotone costs. One graph per parameter and a short, finite range give limited information about expected asymptotic behavior. Logarithmic factors, discontinuous candidate selection and discrete walk-budget changes are visible at these scales.
+\sect{E5. Does a target-specific threshold save work?}
+\begin{center}\resizebox{.98\linewidth}{!}{\begin{tikzpicture}\begin{axis}[width=8cm,height=5cm,ymode=log,xmin=-.48,xmax=3.48,xtick={0,1,2,3},xticklabels={Facebook,DBLP,YouTube,Stanford},ylabel={Uniform / adaptive work}]
+\addplot+[accent,only marks,mark=*] coordinates {
+(-0.17,2.6882873) (-0.15827586,2.2546492) (-0.14655172,3.3689632) (-0.13482759,2.0842746) (-0.12310345,3.1343564) (-0.11137931,3.0968648) (-0.099655172,1.5248425) (-0.087931034,3.0497751) (-0.076206897,3.1167613) (-0.064482759,1.7503923) (-0.052758621,6.6052182) (-0.041034483,2.0051518) (-0.029310345,1.7096659) (-0.017586207,2.0760046) (-0.005862069,2.2200137) (0.005862069,1.5741839) (0.017586207,1.701725) (0.029310345,2.2016539) (0.041034483,2.4195278) (0.052758621,1.3489124) (0.064482759,2.5038892) (0.076206897,2.5247423) (0.087931034,1.9781729) (0.099655172,1.9622953) (0.11137931,2.173417) (0.12310345,1) (0.13482759,1.3852056) (0.14655172,2.7955325) (0.15827586,3.2139191) (0.17,1.5066347)
+};
+\addplot+[black,no marks,thick] coordinates {
+(-0.22,2.1875354) (0.22,2.1875354)
+};
+\addplot+[accent,only marks,mark=*] coordinates {
+(0.83,2.1208164) (0.84172414,1.6703694) (0.85344828,1.9858718) (0.86517241,1.5206964) (0.87689655,1.3540677) (0.88862069,2.0471426) (0.90034483,1.9696076) (0.91206897,1.4077067) (0.9237931,1.6646712) (0.93551724,2.0946147) (0.94724138,2.6732419) (0.95896552,2.1156781) (0.97068966,1.5347263) (0.98241379,2.0807763) (0.99413793,2.3447738) (1.0058621,1.9989211) (1.0175862,1.6192057) (1.0293103,1.9166599) (1.0410345,1.4580423) (1.0527586,2.2845997) (1.0644828,1.8572558) (1.0762069,2.0887899) (1.087931,1.4501505) (1.0996552,2.3596524) (1.1113793,1.5606297) (1.1231034,1.2790384) (1.1348276,1.9717641) (1.1465517,1.3497318) (1.1582759,2.4765102) (1.17,1.3319826)
+};
+\addplot+[black,no marks,thick] coordinates {
+(0.78,1.9431338) (1.22,1.9431338)
+};
+\addplot+[accent,only marks,mark=*] coordinates {
+(1.83,1.2686563) (1.8417241,5.1925829) (1.8534483,1.0152288) (1.8651724,2.1688588) (1.8768966,1) (1.8886207,1.4588575) (1.9003448,2.8574713) (1.912069,1.5573737) (1.9237931,1.8789086) (1.9355172,2.7465669) (1.9472414,3.2912201) (1.9589655,3.862435) (1.9706897,2.4289306) (1.9824138,3.9855778) (1.9941379,1.0482806) (2.0058621,2.2943565) (2.0175862,1.6776144) (2.0293103,1.649348) (2.0410345,2.273268) (2.0527586,4.483055) (2.0644828,3.375118) (2.0762069,3.1829008) (2.087931,2.2970855) (2.0996552,1.4522719) (2.1113793,2.523607) (2.1231034,1.2013497) (2.1348276,1.6478657) (2.1465517,1.0000016) (2.1582759,1.7070166) (2.17,1.1129765)
+};
+\addplot+[black,no marks,thick] coordinates {
+(1.78,2.0238837) (2.22,2.0238837)
+};
+\addplot+[accent,only marks,mark=*] coordinates {
+(2.83,3.4210651) (2.8417241,2.3727489) (2.8534483,3.4970326) (2.8651724,5.6494262) (2.8768966,3.3474171) (2.8886207,3.5996743) (2.9003448,1.5577186) (2.912069,1.4944803) (2.9237931,2.3304341) (2.9355172,1.126687) (2.9472414,1.3790388) (2.9589655,1.3877214) (2.9706897,3.897833) (2.9824138,2.0152165) (2.9941379,1.2807316) (3.0058621,2.0791488) (3.0175862,2.5452718) (3.0293103,1.5567211) (3.0410345,1.137908) (3.0527586,1.2800114) (3.0644828,4.9569482) (3.0762069,1.2267024) (3.087931,1.4621959) (3.0996552,2.1922015) (3.1113793,2.2798229) (3.1231034,1.361184) (3.1348276,2.7102432) (3.1465517,3.5430069) (3.1582759,2.8520694) (3.17,2.0739521)
+};
+\addplot+[black,no marks,thick] coordinates {
+(2.78,2.1356752) (3.22,2.1356752)
+};
+\end{axis}\end{tikzpicture}\quad \begin{tikzpicture}\begin{axis}[width=8cm,height=5cm,ymode=log,xmin=-.48,xmax=3.48,xtick={0,1,2,3},xticklabels={Facebook,DBLP,YouTube,Stanford},ylabel={Work / theorem scale}]
+\addplot+[accent,only marks,mark=*] coordinates {
+(-0.17,1261.0607) (-0.15827586,766.97314) (-0.14655172,345.95954) (-0.13482759,754.67125) (-0.12310345,575.72208) (-0.11137931,868.05395) (-0.099655172,560.11287) (-0.087931034,845.67191) (-0.076206897,833.40622) (-0.064482759,713.1875) (-0.052758621,486.32939) (-0.041034483,902.07539) (-0.029310345,707.23262) (-0.017586207,637.45538) (-0.005862069,741.0583) (0.005862069,732.8989) (0.017586207,701.93335) (0.029310345,552.25059) (0.041034483,541.61388) (0.052758621,815.59645) (0.064482759,644.45976) (0.076206897,771.12157) (0.087931034,814.22062) (0.099655172,885.32152) (0.11137931,658.05944) (0.12310345,273.21068) (0.13482759,912.95774) (0.14655172,1246.4652) (0.15827586,1170.6337) (0.17,588.28713)
+};
+\addplot+[black,no marks,thick] coordinates {
+(-0.22,736.9786) (0.22,736.9786)
+};
+\addplot+[accent,only marks,mark=*] coordinates {
+(0.83,998.24285) (0.84172414,876.3257) (0.85344828,1005.7352) (0.86517241,1279.1047) (0.87689655,1191.6264) (0.88862069,948.32355) (0.90034483,1085.7609) (0.91206897,1162.1982) (0.9237931,1058.7881) (0.93551724,1274.1401) (0.94724138,906.20959) (0.95896552,1385.1988) (0.97068966,1048.9341) (0.98241379,1310.7341) (0.99413793,1082.8605) (1.0058621,903.25406) (1.0175862,1061.5571) (1.0293103,952.37227) (1.0410345,975.53163) (1.0527586,1046.9062) (1.0644828,1035.9392) (1.0762069,1036.4918) (1.087931,629.84439) (1.0996552,1045.913) (1.1113793,959.99888) (1.1231034,1391.0229) (1.1348276,1032.2484) (1.1465517,860.28777) (1.1582759,1007.0416) (1.17,780.35203)
+};
+\addplot+[black,no marks,thick] coordinates {
+(0.78,1036.2155) (1.22,1036.2155)
+};
+\addplot+[accent,only marks,mark=*] coordinates {
+(1.83,291.48188) (1.8417241,384.35188) (1.8534483,228.92602) (1.8651724,286.41312) (1.8768966,275.49444) (1.8886207,300.21272) (1.9003448,489.1625) (1.912069,468.98659) (1.9237931,348.4531) (1.9355172,453.92223) (1.9472414,441.76558) (1.9589655,394.19218) (1.9706897,407.27147) (1.9824138,380.44026) (1.9941379,198.88405) (2.0058621,329.07558) (2.0175862,363.25503) (2.0293103,193.0674) (2.0410345,291.84791) (2.0527586,350.72899) (2.0644828,494.91906) (2.0762069,340.03658) (2.087931,450.38663) (2.0996552,373.94196) (2.1113793,295.55853) (2.1231034,199.57945) (2.1348276,231.40676) (2.1465517,295.98132) (2.1582759,298.86009) (2.17,323.04143)
+};
+\addplot+[black,no marks,thick] coordinates {
+(1.78,334.55608) (2.22,334.55608)
+};
+\addplot+[accent,only marks,mark=*] coordinates {
+(2.83,455.70417) (2.8417241,511.06692) (2.8534483,485.15519) (2.8651724,646.32523) (2.8768966,452.27097) (2.8886207,510.33816) (2.9003448,548.44524) (2.912069,558.42196) (2.9237931,516.40076) (2.9355172,1582.3104) (2.9472414,943.45237) (2.9589655,654.53451) (2.9706897,794.39268) (2.9824138,574.97258) (2.9941379,764.14814) (3.0058621,550.92738) (3.0175862,237.98948) (3.0293103,1082.8844) (3.0410345,440.65018) (3.0527586,445.86656) (3.0644828,412.1465) (3.0762069,1052.4442) (3.087931,558.3317) (3.0996552,434.10969) (3.1113793,544.6062) (3.1231034,1108.2257) (3.1348276,561.05168) (3.1465517,489.66396) (3.1582759,522.87136) (3.17,535.10664)
+};
+\addplot+[black,no marks,thick] coordinates {
+(2.78,546.52572) (3.22,546.52572)
+};
+\end{axis}\end{tikzpicture}}\end{center}
+\captext{Figure 4. One point per sampled source at $\varepsilon=10^{-2}$. Bars show medians. Left: operations with a uniform threshold divided by adaptive operations. Right: adaptive operations divided by the source-specific scale, without a fitted constant or log factors.}
+\newpage
+\sect{Per-query interpretation}
+\ablationtext
+ 
+For an undirected graph the normalizing scale in Figure 4 is $\sqrt{\sum_t\pi(s,t)d(t)}/\varepsilon$. For a directed graph it is $\sqrt{\sum_t\pi(s,t)b(t)}/\varepsilon$ with $b(t)=\sum_v d_{in}(v)\pi(v,t)$. The code computes $b$ once by propagating the in-degree vector for 110 discounted recurrence updates. These normalizations use numerical PageRank references. Hidden constants and logarithmic factors in the expected complexity mean that a ratio greater than one does not violate a theorem.
+\begin{center}\begin{tabular}{lrrr}\toprule
+Graph & Algorithm 2 & Forward Push & Power iteration\\\midrule
+Facebook & 2.464 & 0.011 & 0.016\\
+DBLP & 1.643 & 0.007 & 0.215\\
+YouTube & 17.795 & 1.203 & 1.053\\
+Stanford & 7.633 & 0.083 & 0.246\\
+\bottomrule\end{tabular}\end{center}
+\captext{Table 3. Median elapsed seconds per query at $\varepsilon=10^{-4}$ across 30 sources on each graph. Each timing includes production of the estimate.}
+\sect{Conclusions and scope}
+\conclusiontext
+ 
+The experiments retain the published sampling constants and include the cost of unsuccessful threshold trials. They exercise the four proposed real graphs, three synthetic families and all five experimental questions. E5 covers every one of the 30 sampled sources per graph at one tolerance. E4 covers selected parameter values with one realization per point. The 2,000-trial variance study conditions on one Facebook source and one Phase I sample. Timings use a Python driver and native kernels in place of the proposed Numba backend. The final measurements were generated afresh; the preliminary prototype numbers in the proposal are excluded.
+\sect{Data and references}
+{\small
+[1] Z. Wei, J.-R. Wen and M. Yang. \emph{Approximating Single-Source Personalized PageRank with Absolute Error Guarantees}. ICDT 2024, article 9. \url{https://doi.org/10.4230/LIPIcs.ICDT.2024.9}. Algorithm details and full proofs: \url{https://arxiv.org/abs/2401.01019}.
+ 
+[2] B. Rozemberczki, C. Allen and R. Sarkar. \emph{Multi-scale attributed node embedding}. Journal of Complex Networks, 2021. Facebook Page--Page network: \url{https://snap.stanford.edu/data/facebook-large-page-page-network.html}.
+ 
+[3] J. Yang and J. Leskovec. \emph{Defining and evaluating network communities based on ground-truth}. ICDM 2012. \url{https://snap.stanford.edu/data/com-DBLP.html} and \url{https://snap.stanford.edu/data/com-Youtube.html}.
+ 
+[4] J. Leskovec et al. \emph{Community structure in large networks: Natural cluster sizes and the absence of large well-defined clusters}. Internet Mathematics, 2009. \url{https://snap.stanford.edu/data/web-Stanford.html}.}
+\end{document}

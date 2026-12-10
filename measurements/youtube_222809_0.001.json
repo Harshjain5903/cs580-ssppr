@@ -1,0 +1,42 @@
+{
+ "graph": "youtube",
+ "n": 1134890,
+ "arcs": 5975248,
+ "dmax": 28754,
+ "s": 222809,
+ "source_index": 15,
+ "eps": 0.001,
+ "seed": 121506,
+ "adaptive": {
+  "phase1_walks": 510232,
+  "phase1_steps": 2032612,
+  "trial_push_edges": 2404131,
+  "final_push_edges": 732027,
+  "residue_lookups": 20221904,
+  "phase3_steps": 2229665,
+  "walks_per_trial": 1082,
+  "candidates": 156,
+  "trials": 515,
+  "ops": 27620339,
+  "seconds": 0.8643209010001556,
+  "max_error": 0.0005302316776784706,
+  "missed": 0
+ },
+ "bound_scale": 18126.26139908832,
+ "power": {
+  "ops": 179257440,
+  "seconds": 0.8120238970000173,
+  "max_error": 5.357117626269073e-06
+ },
+ "forward": {
+  "ops": 5850415,
+  "seconds": 0.13703221799983112,
+  "max_error": 0.00033360892665465795
+ },
+ "mc_walk_count": 14288620,
+ "mc": {
+  "ops": 57173900,
+  "seconds": 3.659399076999989,
+  "max_error": 7.61108321355175e-05
+ }
+}
