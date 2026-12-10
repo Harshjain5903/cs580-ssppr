@@ -59,3 +59,7 @@ Input provenance: Facebook Page–Page from the MUSAE edge file (also mirrored i
 ## Complementary study
 
 The supplied three-graph Numba study is preserved separately in supplement/Three_graph_study.zip. Appendix D uses its archived results. The main source and experiments above concern the four-graph implementation.
+
+## GitHub repository
+
+https://github.com/Harshjain5903/cs580-ssppr
